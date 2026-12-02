@@ -99,17 +99,30 @@ describe("scoring", () => {
 });
 
 describe("deck and room codes", () => {
-  it("ships a deck large enough for eight full squads", () => {
-    expect(gullyDeck.length).toBeGreaterThanOrEqual(50);
-    expect(gullyDeck.length).toBeGreaterThanOrEqual(8 * 5);
+  it("ships a balanced sixteen-card archetype deck", () => {
+    expect(gullyDeck).toHaveLength(16);
     const ids = new Set(gullyDeck.map((item) => item.id));
     expect(ids.size).toBe(gullyDeck.length);
+    const roleCount = (role: string) => gullyDeck.filter((item) => item.role === role).length;
+    expect(roleCount("Batter")).toBe(4);
+    expect(roleCount("Bowler")).toBe(4);
+    expect(roleCount("All-rounder")).toBe(4);
+    expect(roleCount("Keeper")).toBe(4);
     for (const item of gullyDeck) {
       expect(item.basePrice).toBeGreaterThanOrEqual(defaultConfig.minBasePrice);
+      expect(item.power).toBeGreaterThan(0);
+      expect(item.clutch).toBeGreaterThan(0);
       expect(item.hiddenTrait.label.length).toBeGreaterThan(0);
     }
     expect(gullyDeck.some((item) => item.hiddenTrait.scoreDelta < 0)).toBe(true);
     expect(gullyDeck.some((item) => item.hiddenTrait.scoreDelta > 10)).toBe(true);
+    expect(gullyDeck.map((item) => item.name)).toEqual(
+      expect.arrayContaining([
+        'Viraaj "Chase Master"',
+        'Jaspreet "Yorker Machine"',
+        'Mahi "Last-Over Finisher"',
+      ]),
+    );
   });
 
   it("generates four-character codes from the unambiguous alphabet", () => {

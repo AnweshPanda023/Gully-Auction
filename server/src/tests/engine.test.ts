@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { GameEngine } from "../modules/game/game.engine.js";
 import { ManualScheduler } from "../modules/auction/auction.timer.js";
-import type { Card } from "../modules/room/room.types.js";
+import type { Card, PublicRoomSnapshot } from "../modules/room/room.types.js";
 import type { GameListener } from "../modules/game/game.engine.js";
+import { gullyDeck } from "../data/deck.js";
 
 function card(
   id: string,
@@ -29,6 +30,7 @@ function harness(cards: Card[], config: Record<string, unknown> = {}) {
   const scheduler = new ManualScheduler();
   const privateEvents: { playerId: string; event: string; payload: unknown }[] = [];
   const roomEvents: { roomCode: string; event: string; payload: unknown }[] = [];
+  const broadcasts: PublicRoomSnapshot[] = [];
   const listener: GameListener = {
     onRoomEvent(roomCode, event, payload) {
       roomEvents.push({ roomCode, event, payload });
@@ -36,7 +38,9 @@ function harness(cards: Card[], config: Record<string, unknown> = {}) {
     onPlayerEvent(playerId, event, payload) {
       privateEvents.push({ playerId, event, payload });
     },
-    onSnapshot() {},
+    onSnapshot(_roomCode, snapshot) {
+      broadcasts.push(snapshot);
+    },
     onRoomClosed() {},
   };
   const engine = new GameEngine({
@@ -63,6 +67,7 @@ function harness(cards: Card[], config: Record<string, unknown> = {}) {
     scheduler,
     privateEvents,
     roomEvents,
+    broadcasts,
     now: () => now,
     setNow(value: number) {
       now = value;
@@ -138,7 +143,7 @@ describe("game engine", () => {
 
     const endsBefore = live.endsAt;
     h.setNow(endsBefore - 1_000);
-    const rejected = h.engine.placeBid(guest.playerId, currentAuction, 5, "req-low-late");
+    const rejected = h.engine.placeBid(guest.playerId, currentAuction, 4, "req-low-late");
     expect(rejected.ok).toBe(false);
     const afterReject = must(h.engine.reconnect(host.roomCode, host.playerId, host.sessionToken));
     expect(afterReject.snapshot.endsAt).toBe(endsBefore);
@@ -178,7 +183,8 @@ describe("game engine", () => {
 
     const scout = must(h.engine.useScout(host.playerId, firstAuction, "scout-1"));
     expect(scout.hiddenTrait).toEqual({ label: "TRAIT_SECRET_ALPHA", scoreDelta: 10 });
-    expect(JSON.stringify(scout.snapshot)).not.toContain("TRAIT_SECRET_ALPHA");
+    expect(scout.snapshot.currentCard?.hiddenTrait).toEqual({ label: "TRAIT_SECRET_ALPHA", scoreDelta: 10 });
+    expect(JSON.stringify(scout.snapshot.players)).not.toContain("TRAIT_SECRET_ALPHA");
     expect(h.privateEvents.some((event) => event.event === "SCOUT_RESULT")).toBe(true);
     expect(JSON.stringify(h.roomEvents)).not.toContain("TRAIT_SECRET_ALPHA");
     expect(h.engine.useScout(host.playerId, firstAuction, "scout-2")).toMatchObject({
@@ -282,5 +288,32 @@ describe("game engine", () => {
     expect(started.highestBidderId).toBeNull();
     const fresh = must(h.engine.reconnect(host.roomCode, host.playerId, host.sessionToken));
     expect(fresh.snapshot.highestBidderId).toBeNull();
+  });
+
+  it("masks hidden modifiers on room snapshots unless that player scouted the live card", () => {
+    const h = harness([...gullyDeck], { minPlayers: 2 });
+    const host = must(h.engine.createRoom("Host"));
+    const guest = must(h.engine.joinRoom(host.roomCode, "Guest"));
+    const started = must(h.engine.startGame(host.playerId));
+    const liveCard = gullyDeck[0]!;
+
+    expect(started.currentCard?.name).toBe(liveCard.name);
+    expect(started.currentCard).not.toHaveProperty("hiddenTrait");
+    expect(JSON.stringify(h.broadcasts)).not.toContain(liveCard.hiddenTrait.label);
+
+    const scout = must(h.engine.useScout(host.playerId, started.currentAuctionId!, "scout-deck"));
+    expect(scout.snapshot.currentCard?.hiddenTrait).toEqual(liveCard.hiddenTrait);
+    expect(JSON.stringify(scout.snapshot.players)).not.toContain(liveCard.hiddenTrait.label);
+    expect(JSON.stringify(h.broadcasts)).not.toContain(liveCard.hiddenTrait.label);
+
+    const guestView = must(h.engine.reconnect(host.roomCode, guest.playerId, guest.sessionToken));
+    expect(guestView.snapshot.currentCard?.name).toBe(liveCard.name);
+    expect(JSON.stringify(guestView.snapshot)).not.toContain("hiddenTrait");
+    expect(JSON.stringify(guestView.snapshot)).not.toContain(liveCard.hiddenTrait.label);
+
+    const hostOnly = h.privateEvents.filter(
+      (event) => event.playerId === host.playerId && event.event === "ROOM_SNAPSHOT",
+    );
+    expect(JSON.stringify(hostOnly)).toContain(liveCard.hiddenTrait.label);
   });
 });

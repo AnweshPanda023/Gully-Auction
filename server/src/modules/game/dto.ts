@@ -7,7 +7,7 @@ export function isRevealPhase(phase: RoomState["phase"]): boolean {
   return phase === "SIMULATE" || phase === "RESULTS";
 }
 
-/** Public card view. Hidden trait and score are attached only after the match reveal. */
+/** Public card view. Hidden modifiers stay off until the final reveal, or until this viewer scouted the live card. */
 export function toPublicCard(card: Card, reveal: boolean): PublicCard {
   const visible: PublicCard = {
     id: card.id,
@@ -26,8 +26,21 @@ export function toPublicCard(card: Card, reveal: boolean): PublicCard {
   };
 }
 
-export function toPublicSnapshot(room: RoomState, now: number, config: GameConfig): PublicRoomSnapshot {
+function viewerScoutedCurrentCard(room: RoomState, viewerId?: string): boolean {
+  if (!viewerId || !room.currentCard || !room.currentAuctionId) return false;
+  const reveal = room.players[viewerId]?.scoutReveal;
+  if (!reveal) return false;
+  return reveal.auctionId === room.currentAuctionId && reveal.cardId === room.currentCard.id;
+}
+
+export function toPublicSnapshot(
+  room: RoomState,
+  now: number,
+  config: GameConfig,
+  viewerId?: string,
+): PublicRoomSnapshot {
   const reveal = isRevealPhase(room.phase);
+  const showScoutedCard = viewerScoutedCurrentCard(room, viewerId);
   const last = room.history.at(-1) ?? null;
 
   const players: PublicPlayer[] = [];
@@ -58,7 +71,7 @@ export function toPublicSnapshot(room: RoomState, now: number, config: GameConfi
     hostId: room.hostId,
     phase: room.phase,
     players,
-    currentCard: room.currentCard ? toPublicCard(room.currentCard, false) : null,
+    currentCard: room.currentCard ? toPublicCard(room.currentCard, showScoutedCard) : null,
     highestBid: room.highestBid,
     highestBidderId: room.highestBidderId,
     askingPrice,

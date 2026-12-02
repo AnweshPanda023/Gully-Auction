@@ -1,0 +1,30 @@
+:root {
+  color: #f4f1ea;
+  background: #07090d;
+  font-family: Outfit, "Segoe UI", system-ui, sans-serif;
+  line-height: 1.45;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse 80% 42% at 50% -8%, rgba(231, 197, 106, 0.22), transparent 55%),
+    radial-gradient(ellipse 50% 30% at 100% 0%, rgba(61, 220, 151, 0.12), transparent 50%),
+    #07090d;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+#root {
+  min-height: 100vh;
+}

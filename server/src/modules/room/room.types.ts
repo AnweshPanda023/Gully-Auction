@@ -36,7 +36,7 @@ export interface Player {
   abandoned: boolean;
   lastSeenAt: number;
   joinedAt: number;
-  /** Set when this player has used their scout. Never copied into public snapshots. */
+  /** Private scout of the live card. Included only on that player's snapshot of the current card. */
   scoutReveal: ScoutReveal | null;
 }
 

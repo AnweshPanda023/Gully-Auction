@@ -176,7 +176,7 @@ export class GameEngine {
 
     if (room.paused) this.resumeIfPossible(room);
 
-    const snapshot = this.publish(room);
+    this.publish(room);
     const scout =
       player.scoutReveal && player.scoutReveal.auctionId === room.currentAuctionId
         ? player.scoutReveal
@@ -192,7 +192,7 @@ export class GameEngine {
       roomCode: room.code,
       playerId: player.id,
       sessionToken,
-      snapshot,
+      snapshot: this.snapshot(room, player.id),
       scout,
     });
   }
@@ -260,7 +260,7 @@ export class GameEngine {
           extended: false,
           version: room.version,
           duplicate: true,
-          snapshot: this.snapshot(room),
+          snapshot: this.snapshot(room, player.id),
         });
       }
       return fail(cached.code, cached.message);
@@ -307,7 +307,8 @@ export class GameEngine {
     room.requestCache.set(cacheKey, { code: "OK", message: "accepted", accepted: true });
     this.trimRequestCache(room);
 
-    const snapshot = this.publish(room);
+    this.publish(room);
+    const snapshot = this.snapshot(room, player.id);
     const payload = {
       auctionId,
       playerId: player.id,
@@ -357,7 +358,7 @@ export class GameEngine {
         auctionId: player.scoutReveal.auctionId,
         cardId: player.scoutReveal.cardId,
         hiddenTrait: player.scoutReveal.hiddenTrait,
-        snapshot: this.snapshot(room),
+        snapshot: this.snapshot(room, player.id),
       });
     }
     if (cached && !cached.accepted) return fail(cached.code, cached.message);
@@ -390,8 +391,8 @@ export class GameEngine {
       cardId: room.currentCard.id,
       hiddenTrait,
     });
-    const snapshot = this.publish(room);
-    return ok({ auctionId, cardId: room.currentCard.id, hiddenTrait, snapshot });
+    this.publish(room);
+    return ok({ auctionId, cardId: room.currentCard.id, hiddenTrait, snapshot: this.snapshot(room, player.id) });
   }
 
   markDisconnected(playerId: string): void {
@@ -643,11 +644,20 @@ export class GameEngine {
   private publish(room: RoomState): PublicRoomSnapshot {
     const snapshot = this.snapshot(room);
     this.listener.onSnapshot(room.code, snapshot);
+    if (room.phase !== "SIMULATE" && room.phase !== "RESULTS") {
+      for (const playerId of room.joinOrder) {
+        const scout = room.players[playerId]?.scoutReveal;
+        if (!scout || scout.auctionId !== room.currentAuctionId || scout.cardId !== room.currentCard?.id) {
+          continue;
+        }
+        this.listener.onPlayerEvent(playerId, "ROOM_SNAPSHOT", this.snapshot(room, playerId));
+      }
+    }
     return snapshot;
   }
 
-  private snapshot(room: RoomState): PublicRoomSnapshot {
-    return toPublicSnapshot(room, this.now(), this.config);
+  private snapshot(room: RoomState, viewerId?: string): PublicRoomSnapshot {
+    return toPublicSnapshot(room, this.now(), this.config, viewerId);
   }
 
   private locate(playerId: string): { room: RoomState; player: NonNullable<RoomState["players"][string]> } | null {
