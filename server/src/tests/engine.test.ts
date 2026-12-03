@@ -3,7 +3,7 @@ import { GameEngine } from "../modules/game/game.engine.js";
 import { ManualScheduler } from "../modules/auction/auction.timer.js";
 import type { Card, PublicRoomSnapshot } from "../modules/room/room.types.js";
 import type { GameListener } from "../modules/game/game.engine.js";
-import { gullyDeck } from "../data/deck.js";
+import { createMatchDeck } from "../data/deck.js";
 
 function card(
   id: string,
@@ -291,11 +291,11 @@ describe("game engine", () => {
   });
 
   it("masks hidden modifiers on room snapshots unless that player scouted the live card", () => {
-    const h = harness([...gullyDeck], { minPlayers: 2 });
+    const h = harness(deck, { minPlayers: 2 });
     const host = must(h.engine.createRoom("Host"));
     const guest = must(h.engine.joinRoom(host.roomCode, "Guest"));
     const started = must(h.engine.startGame(host.playerId));
-    const liveCard = gullyDeck[0]!;
+    const liveCard = deck[0]!;
 
     expect(started.currentCard?.name).toBe(liveCard.name);
     expect(started.currentCard).not.toHaveProperty("hiddenTrait");
@@ -315,5 +315,34 @@ describe("game engine", () => {
       (event) => event.playerId === host.playerId && event.event === "ROOM_SNAPSHOT",
     );
     expect(JSON.stringify(hostOnly)).toContain(liveCard.hiddenTrait.label);
+  });
+
+  it("deals a room-sized deck and lets a captain spend a scout on the next card", () => {
+    let now = 1_000;
+    const scheduler = new ManualScheduler();
+    const engine = new GameEngine({
+      now: () => now,
+      scheduler,
+      config: { minPlayers: 3, shuffleDeck: false, settlementPauseMs: 0 },
+    });
+    const host = must(engine.createRoom("Host"));
+    must(engine.joinRoom(host.roomCode, "Two"));
+    must(engine.joinRoom(host.roomCode, "Three"));
+    const started = must(engine.startGame(host.playerId));
+    const expected = createMatchDeck(3);
+
+    expect(started.currentCard?.name).toBe(expected[0]?.name);
+    expect(started.players.every((player) => player.scoutsLeft === 3)).toBe(true);
+
+    const first = must(engine.useScout(host.playerId, started.currentAuctionId!, "scout-one"));
+    expect(first.snapshot.players.find((player) => player.id === host.playerId)?.scoutsLeft).toBe(2);
+    now = started.endsAt;
+    scheduler.runDue(now);
+    const next = must(engine.reconnect(host.roomCode, host.playerId, host.sessionToken));
+    expect(next.snapshot.currentCard?.name).toBe(expected[1]?.name);
+    expect(next.snapshot.currentCard).not.toHaveProperty("hiddenTrait");
+    const second = must(engine.useScout(host.playerId, next.snapshot.currentAuctionId!, "scout-two"));
+    expect(second.snapshot.players.find((player) => player.id === host.playerId)?.scoutsLeft).toBe(1);
+    expect(second.snapshot.currentCard?.hiddenTrait).toEqual(expected[1]?.hiddenTrait);
   });
 });

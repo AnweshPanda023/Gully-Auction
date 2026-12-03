@@ -57,7 +57,7 @@ export default function App() {
   const [scout, setScout] = useState<ScoutResult | null>(null);
   const [bidAmount, setBidAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<"create" | "join" | "start" | "bid" | "scout" | null>(null);
+  const [pending, setPending] = useState<"create" | "join" | "start" | "bid" | "scout" | "leave" | null>(null);
   const [restoring, setRestoring] = useState(() => loadSession() !== null);
   const [muted, setMutedState] = useState(() => {
     try {
@@ -326,6 +326,27 @@ export default function App() {
     }
   }
 
+  async function leaveGame() {
+    setPending("leave");
+    setError(null);
+    try {
+      const response = await emitWithAck<ResultAck<{ roomCode: string }>>(Events.leaveRoom, {});
+      if (!response.ok) {
+        setError(response.message);
+        return;
+      }
+      clearSession();
+      setSnapshot(null);
+      setPlayerId(null);
+      setScout(null);
+      setCode("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not leave the match");
+    } finally {
+      setPending(null);
+    }
+  }
+
   async function useScout() {
     if (!snapshot?.currentAuctionId) {
       setError("There is no card to scout.");
@@ -374,6 +395,17 @@ export default function App() {
           <h1>{TITLES[screen]}</h1>
         </div>
         <div className="topbar-actions">
+          {snapshot && playerId ? (
+            <button
+              type="button"
+              className="exit"
+              data-testid="leave-game"
+              disabled={pending !== null}
+              onClick={() => void leaveGame()}
+            >
+              {pending === "leave" ? "Leaving…" : "Exit"}
+            </button>
+          ) : null}
           {snapshot ? (
             <p className="room-pill" data-testid="room-code-display">
               {snapshot.code}
@@ -412,7 +444,7 @@ export default function App() {
                 event.preventDefault();
               }}
             >
-              <p className="lede">Four captains. Sixteen cards. One floodlit purse.</p>
+              <p className="lede">Three captains to start. Sixteen stars, new stats every match.</p>
               <label>
                 Name
                 <input

@@ -20,7 +20,7 @@ export interface GameConfig {
 export const defaultConfig: GameConfig = {
   startingPurse: 100,
   squadSize: 5,
-  minPlayers: 4,
+  minPlayers: 3,
   maxPlayers: 8,
   auctionDurationMs: 10_000,
   antiSnipeThresholdMs: 5_000,

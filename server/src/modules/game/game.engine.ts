@@ -15,7 +15,7 @@ import type {
 } from "../room/room.types.js";
 import { toPublicCard, toPublicSnapshot } from "./dto.js";
 import { buildGazette, rankPlayers, toPublicResults } from "./scoring.service.js";
-import { gullyDeck } from "../../data/deck.js";
+import { createMatchDeck, scoutTokensFor } from "../../data/deck.js";
 
 export interface GameListener {
   onRoomEvent(roomCode: string, event: string, payload: unknown): void;
@@ -63,7 +63,7 @@ export class GameEngine {
   private readonly now: () => number;
   private readonly scheduler: Scheduler;
   private readonly rooms = new RoomManager();
-  private readonly catalog: readonly Card[];
+  private readonly suppliedDeck: readonly Card[] | null;
   private readonly codeFactory: () => string;
   private readonly playerRoom = new Map<string, string>();
   private listener: GameListener;
@@ -72,7 +72,7 @@ export class GameEngine {
     this.config = { ...defaultConfig, ...options.config };
     this.now = options.now ?? Date.now;
     this.scheduler = options.scheduler ?? new TimeoutScheduler(this.now);
-    this.catalog = options.cards ?? gullyDeck;
+    this.suppliedDeck = options.cards ?? null;
     this.codeFactory = options.codeFactory ?? generateRoomCode;
     this.listener = options.listener ?? noopListener;
   }
@@ -207,7 +207,14 @@ export class GameEngine {
       return ok({ roomCode: room.code });
     }
 
-    this.markDisconnected(player.id);
+    player.connected = false;
+    player.abandoned = true;
+    player.lastSeenAt = this.now();
+    this.scheduler.cancel(this.abandonKey(player.id));
+    room.version += 1;
+    this.listener.onPlayerEvent(player.id, "LEFT_ROOM", { code: room.code });
+    this.publish(room);
+    if (room.paused) this.resumeIfPossible(room);
     return ok({ roomCode: room.code });
   }
 
@@ -230,8 +237,17 @@ export class GameEngine {
       );
     }
 
-    const copies = this.catalog.map((card) => structuredClone(card));
-    room.deck = this.config.shuffleDeck ? shuffle(copies) : copies;
+    const playerCount = room.joinOrder.length;
+    const tokens = scoutTokensFor(playerCount);
+    for (const id of room.joinOrder) {
+      const seated = room.players[id];
+      if (seated) seated.scoutsLeft = tokens;
+    }
+    room.deck = this.suppliedDeck
+      ? (this.config.shuffleDeck ? shuffle(this.suppliedDeck) : [...this.suppliedDeck]).map((card) =>
+          structuredClone(card),
+        )
+      : createMatchDeck(playerCount, this.config.shuffleDeck ? Math.random : undefined);
     room.startedAt = this.now();
     room.phase = "SOLD";
     room.version += 1;
@@ -371,8 +387,16 @@ export class GameEngine {
     if (!player.connected || player.abandoned) {
       return fail("PLAYER_DISCONNECTED", "Reconnect before scouting");
     }
-    if (player.scoutsLeft <= 0 || player.scoutReveal) {
-      const rejection = fail("NO_SCOUT", "You have already used your scout token");
+    if (player.scoutsLeft <= 0) {
+      const rejection = fail("NO_SCOUT", "You have no scout tokens left");
+      room.requestCache.set(cacheKey, { code: rejection.code, message: rejection.message, accepted: false });
+      return rejection;
+    }
+    if (
+      player.scoutReveal?.auctionId === room.currentAuctionId &&
+      player.scoutReveal.cardId === room.currentCard.id
+    ) {
+      const rejection = fail("NO_SCOUT", "You have already scouted this card");
       room.requestCache.set(cacheKey, { code: rejection.code, message: rejection.message, accepted: false });
       return rejection;
     }
@@ -512,6 +536,10 @@ export class GameEngine {
     if (!card) {
       this.finish(room);
       return;
+    }
+    for (const id of room.joinOrder) {
+      const seated = room.players[id];
+      if (seated) seated.scoutReveal = null;
     }
     room.paused = false;
     room.pauseReason = null;

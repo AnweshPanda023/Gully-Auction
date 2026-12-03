@@ -5,7 +5,13 @@ import { defaultConfig } from "../config/constants.js";
 import { compareResults, rankPlayers, teamScore } from "../modules/game/scoring.service.js";
 import type { Card, Player, RoomState } from "../modules/room/room.types.js";
 import { generateRoomCode } from "../modules/room/room.manager.js";
-import { gullyDeck } from "../data/deck.js";
+import {
+  PLAYER_TEMPLATES,
+  SCOUT_TRAIT_POOL,
+  cardsPerRole,
+  createMatchDeck,
+  scoutTokensFor,
+} from "../data/deck.js";
 
 function card(id: string, power: number, clutch: number, delta: number, basePrice = 5): Card {
   return {
@@ -99,30 +105,60 @@ describe("scoring", () => {
 });
 
 describe("deck and room codes", () => {
-  it("ships a balanced sixteen-card archetype deck", () => {
-    expect(gullyDeck).toHaveLength(16);
-    const ids = new Set(gullyDeck.map((item) => item.id));
-    expect(ids.size).toBe(gullyDeck.length);
-    const roleCount = (role: string) => gullyDeck.filter((item) => item.role === role).length;
+  it("ships sixteen real stars and a balanced scout pool", () => {
+    expect(PLAYER_TEMPLATES).toHaveLength(16);
+    const ids = new Set(PLAYER_TEMPLATES.map((item) => item.id));
+    expect(ids.size).toBe(PLAYER_TEMPLATES.length);
+    const roleCount = (role: string) => PLAYER_TEMPLATES.filter((item) => item.role === role).length;
     expect(roleCount("Batter")).toBe(4);
     expect(roleCount("Bowler")).toBe(4);
     expect(roleCount("All-rounder")).toBe(4);
     expect(roleCount("Keeper")).toBe(4);
-    for (const item of gullyDeck) {
-      expect(item.basePrice).toBeGreaterThanOrEqual(defaultConfig.minBasePrice);
-      expect(item.power).toBeGreaterThan(0);
-      expect(item.clutch).toBeGreaterThan(0);
-      expect(item.hiddenTrait.label.length).toBeGreaterThan(0);
-    }
-    expect(gullyDeck.some((item) => item.hiddenTrait.scoreDelta < 0)).toBe(true);
-    expect(gullyDeck.some((item) => item.hiddenTrait.scoreDelta > 10)).toBe(true);
-    expect(gullyDeck.map((item) => item.name)).toEqual(
+    expect(PLAYER_TEMPLATES.map((item) => item.name)).toEqual(
       expect.arrayContaining([
-        'Viraaj "Chase Master"',
-        'Jaspreet "Yorker Machine"',
-        'Mahi "Last-Over Finisher"',
+        'Virat Kohli "Chase Master"',
+        'Rohit Sharma "Hitman"',
+        'Jasprit Bumrah "Yorker Machine"',
+        'MS Dhoni "Captain Cool"',
+        'Hardik Pandya "Clutch Finisher"',
+        'Rashid Khan "Spin Wizard"',
+        'Suryakumar Yadav "Mr. 360"',
+        'Ravindra Jadeja "Rockstar"',
       ]),
     );
+    expect(SCOUT_TRAIT_POOL.filter((trait) => trait.scoreDelta > 0).length).toBe(
+      SCOUT_TRAIT_POOL.filter((trait) => trait.scoreDelta < 0).length,
+    );
+    expect(SCOUT_TRAIT_POOL.some((trait) => trait.scoreDelta > 10)).toBe(true);
+    expect(SCOUT_TRAIT_POOL.length).toBeGreaterThanOrEqual(PLAYER_TEMPLATES.length);
+  });
+
+  it("rolls a fresh price, power, and clutch for each match", () => {
+    expect(defaultConfig.minPlayers).toBe(3);
+    expect(cardsPerRole(3)).toBe(5);
+    expect(cardsPerRole(8)).toBe(11);
+    expect(scoutTokensFor(3)).toBe(3);
+    expect(scoutTokensFor(5)).toBe(4);
+
+    const three = createMatchDeck(3);
+    const eight = createMatchDeck(8);
+    expect(three).toHaveLength(16);
+    expect(eight).toHaveLength(16);
+    for (const role of ["Batter", "Bowler", "All-rounder", "Keeper"]) {
+      expect(three.filter((card) => card.role === role)).toHaveLength(4);
+    }
+    expect(new Set(three.map((card) => card.id)).size).toBe(three.length);
+    expect(three.every((card) => card.hiddenTrait.label.length > 0)).toBe(true);
+    expect(createMatchDeck(3)[0]?.id).toBe(three[0]?.id);
+
+    const low = createMatchDeck(4, () => 0);
+    const high = createMatchDeck(4, () => 0.999);
+    expect(low.every((card) => card.basePrice === 5 && card.power === 55 && card.clutch === 55)).toBe(true);
+    expect(high.every((card) => card.basePrice === 18 && card.power === 94 && card.clutch === 94)).toBe(true);
+    for (const card of [...low, ...high]) {
+      expect(card.basePrice).toBeGreaterThanOrEqual(defaultConfig.minBasePrice);
+      expect(card.basePrice).toBeLessThanOrEqual(18);
+    }
   });
 
   it("generates four-character codes from the unambiguous alphabet", () => {
